@@ -1,0 +1,1195 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FAF8F5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="나만의 옷장">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>나만의 옷장 &amp; 코디 보드</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = {
+  theme: { extend: { colors: {
+    paper: '#FAF8F5', sand: '#EDE9E3', line: '#E2DDD5', ink: '#3A3631', mute: '#8C857B', accent: '#8A6F52'
+  } } }
+};
+</script>
+<style>
+:root { color-scheme: light; }
+html, body { margin: 0; height: 100%; max-width: 100vw; overflow: hidden; overscroll-behavior: none; background: #EDE9E3; }
+body { font-family: 'Noto Sans KR', -apple-system, 'Apple SD Gothic Neo', system-ui, sans-serif; color: #3A3631; -webkit-tap-highlight-color: transparent; }
+button { font-family: inherit; cursor: pointer; }
+.no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.checker { background-color: #fff; background-image: conic-gradient(#EFEBE4 25%, #fff 0 50%, #EFEBE4 0 75%, #fff 0); background-size: 16px 16px; }
+.layer { position: absolute; max-width: none; height: auto; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-user-drag: none; touch-action: none; cursor: grab; }
+input[type=range] { accent-color: #8A6F52; width: 100%; }
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="root"><div style="padding:48px 0;text-align:center;color:#8C857B;font-size:14px">불러오는 중…</div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+
+/* ---------- 상수 ---------- */
+const CATS = ['아우터', '상의', '하의', '신발', '모자', '목도리', '장갑', '가방', '악세사리'];
+const BGS = [
+  { id: 'white', name: '화이트', color: '#FFFFFF' },
+  { id: 'ivory', name: '아이보리', color: '#F6F0E2' },
+  { id: 'sky', name: '연하늘', color: '#DCEBF5' },
+  { id: 'charcoal', name: '차콜', color: '#3B3E43' },
+];
+const DEFAULT_W = { '아우터': 0.6, '상의': 0.5, '하의': 0.45, '신발': 0.3, '모자': 0.28, '목도리': 0.34, '장갑': 0.22, '가방': 0.34, '악세사리': 0.2 };
+const EMPTY_BOARD = { bgType: 'color', bgColor: '#FFFFFF', photo: null, layers: [] };
+
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* ---------- 저장소 (IndexedDB, 실패 시 메모리) ---------- */
+const mem = { items: new Map(), outfits: new Map(), kv: new Map() };
+let dbPromise = null;
+let dbOK = true;
+
+function openDB() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve) => {
+    try {
+      if (!window.indexedDB) { dbOK = false; resolve(null); return; }
+      const req = indexedDB.open('closet-lookbook', 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        db.createObjectStore('items', { keyPath: 'id' });
+        db.createObjectStore('outfits', { keyPath: 'id' });
+        db.createObjectStore('kv', { keyPath: 'key' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => { dbOK = false; resolve(null); };
+      req.onblocked = () => { dbOK = false; resolve(null); };
+    } catch (e) { dbOK = false; resolve(null); }
+  });
+  return dbPromise;
+}
+async function dbAll(store) {
+  const db = await openDB();
+  if (!db) return [...mem[store].values()];
+  return new Promise((res) => {
+    try {
+      const r = db.transaction(store).objectStore(store).getAll();
+      r.onsuccess = () => res(r.result || []);
+      r.onerror = () => res([]);
+    } catch (e) { res([]); }
+  });
+}
+async function dbPut(store, val) {
+  mem[store].set(store === 'kv' ? val.key : val.id, val);
+  const db = await openDB();
+  if (!db) return false;
+  return new Promise((res) => {
+    try {
+      const t = db.transaction(store, 'readwrite');
+      t.objectStore(store).put(val);
+      t.oncomplete = () => res(true);
+      t.onerror = () => res(false);
+      t.onabort = () => res(false);
+    } catch (e) { res(false); }
+  });
+}
+async function dbDel(store, key) {
+  mem[store].delete(key);
+  const db = await openDB();
+  if (!db) return;
+  return new Promise((res) => {
+    try {
+      const t = db.transaction(store, 'readwrite');
+      t.objectStore(store).delete(key);
+      t.oncomplete = () => res(true);
+      t.onerror = () => res(false);
+      t.onabort = () => res(false);
+    } catch (e) { res(false); }
+  });
+}
+
+/* ---------- 이미지 유틸 ---------- */
+const urlCache = new WeakMap();
+function urlOf(blob) {
+  if (!blob) return '';
+  let u = urlCache.get(blob);
+  if (!u) { u = URL.createObjectURL(blob); urlCache.set(blob, u); }
+  return u;
+}
+function useTempURL(blob) {
+  const [u, setU] = useState('');
+  useEffect(() => {
+    if (!blob) { setU(''); return; }
+    const x = URL.createObjectURL(blob);
+    setU(x);
+    return () => URL.revokeObjectURL(x);
+  }, [blob]);
+  return u;
+}
+function loadImage(src) {
+  return new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = rej;
+    i.src = src;
+  });
+}
+async function fileToCanvas(file, max) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(url);
+    const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * s));
+    c.height = Math.max(1, Math.round(img.naturalHeight * s));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c;
+  } finally { URL.revokeObjectURL(url); }
+}
+const canvasToBlob = (c, type = 'image/png', q = 0.9) => new Promise((res) => c.toBlob((b) => res(b), type, q));
+
+/* 경량 누끼: 가장자리 배경색 기준 flood-fill */
+function removeBackground(src, tol) {
+  const w = src.width, h = src.height;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(src, 0, 0);
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  const rs = [], gs = [], bs = [];
+  const sample = (x, y) => { const i = (y * w + x) * 4; rs.push(d[i]); gs.push(d[i + 1]); bs.push(d[i + 2]); };
+  for (let x = 0; x < w; x += 2) { sample(x, 0); sample(x, h - 1); }
+  for (let y = 0; y < h; y += 2) { sample(0, y); sample(w - 1, y); }
+  const med = (a) => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
+  const br = med(rs), bg = med(gs), bb = med(bs);
+  const t2 = tol * tol;
+  const bgm = new Uint8Array(w * h);
+  const stack = new Int32Array(w * h);
+  let sp = 0;
+  const near = (p) => {
+    const i = p * 4;
+    const dr = d[i] - br, dg = d[i + 1] - bg, db = d[i + 2] - bb;
+    return dr * dr + dg * dg + db * db <= t2;
+  };
+  const tryPush = (p) => { if (!bgm[p] && near(p)) { bgm[p] = 1; stack[sp++] = p; } };
+  for (let x = 0; x < w; x++) { tryPush(x); tryPush((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { tryPush(y * w); tryPush(y * w + w - 1); }
+  while (sp > 0) {
+    const p = stack[--sp];
+    const x = p % w;
+    if (x > 0) tryPush(p - 1);
+    if (x < w - 1) tryPush(p + 1);
+    if (p >= w) tryPush(p - w);
+    if (p < w * (h - 1)) tryPush(p + w);
+  }
+  let bgCount = 0;
+  for (let p = 0; p < w * h; p++) if (bgm[p]) bgCount++;
+  if (bgCount === 0 || bgCount > w * h * 0.985) return { ok: false };
+  // 가장자리 부드럽게
+  const edge = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      if (bgm[p]) continue;
+      if ((x > 0 && bgm[p - 1]) || (x < w - 1 && bgm[p + 1]) || (y > 0 && bgm[p - w]) || (y < h - 1 && bgm[p + w])) edge[p] = 1;
+    }
+  }
+  let minx = w, miny = h, maxx = 0, maxy = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      if (bgm[p]) { d[p * 4 + 3] = 0; continue; }
+      if (edge[p]) d[p * 4 + 3] = 150;
+      if (x < minx) minx = x; if (x > maxx) maxx = x;
+      if (y < miny) miny = y; if (y > maxy) maxy = y;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const pad = 4;
+  minx = Math.max(0, minx - pad); miny = Math.max(0, miny - pad);
+  maxx = Math.min(w - 1, maxx + pad); maxy = Math.min(h - 1, maxy + pad);
+  const cw = maxx - minx + 1, ch = maxy - miny + 1;
+  const out = document.createElement('canvas');
+  out.width = cw; out.height = ch;
+  out.getContext('2d').drawImage(c, minx, miny, cw, ch, 0, 0, cw, ch);
+  return { ok: true, canvas: out };
+}
+
+/* 보드를 Canvas로 합성 */
+async function composeBoard(board, W, H) {
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  if (board.bgType === 'photo' && board.photo) {
+    const img = await loadImage(urlOf(board.photo));
+    const s = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+    const dw = img.naturalWidth * s, dh = img.naturalHeight * s;
+    ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  } else {
+    ctx.fillStyle = board.bgColor;
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.imageSmoothingQuality = 'high';
+  for (const l of board.layers) {
+    const img = await loadImage(urlOf(l.blob));
+    const w = l.w * W;
+    const h = w * (img.naturalHeight / img.naturalWidth);
+    ctx.drawImage(img, l.x * W - w / 2, l.y * H - h / 2, w, h);
+  }
+  return c;
+}
+
+/* 다운로드: Artifact downloads 기능 → 없으면 일반 다운로드 */
+async function saveFile(blob, filename) {
+  const inArtifact = !!(window.claude && window.claude.use);
+  if (inArtifact) {
+    let dl = null;
+    try { dl = await window.claude.use('downloads'); } catch (e) { dl = null; }
+    if (dl) {
+      try { await dl.save({ filename, data: blob }); return 'saved'; }
+      catch (e) { if (e && e.code === 'declined') return 'declined'; }
+    }
+  }
+  // 터치 기기: 공유 시트(이미지 저장 / 파일에 저장)
+  try {
+    if (navigator.canShare && window.matchMedia('(pointer:coarse)').matches) {
+      const f = new File([blob], filename, { type: blob.type });
+      if (navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); return 'saved'; }
+    }
+  } catch (e) { if (e && e.name === 'AbortError') return 'declined'; }
+  if (inArtifact) return 'unavailable';
+  try {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    return 'saved';
+  } catch (e) { return 'failed'; }
+}
+
+/* 백업: 옷 + 저장한 코디 <-> JSON */
+const blobToDataURL = (b) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
+function dataURLToBlob(u) {
+  if (!u) return null;
+  const i = u.indexOf(',');
+  const mime = u.slice(5, i).split(';')[0] || 'application/octet-stream';
+  const bin = atob(u.slice(i + 1));
+  const arr = new Uint8Array(bin.length);
+  for (let k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
+  return new Blob([arr], { type: mime });
+}
+async function buildBackup(items, outfits) {
+  const parts = ['{"app":"closet-lookbook","version":1,"exportedAt":' + Date.now() + ',"items":['];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const o = {
+      id: it.id, name: it.name, category: it.category, status: it.status, cutout: !!it.cutout, createdAt: it.createdAt,
+      photo: await blobToDataURL(it.photo), shots: await Promise.all(it.shots.map(blobToDataURL)),
+    };
+    parts.push((i ? ',' : '') + JSON.stringify(o));
+  }
+  parts.push('],"outfits":[');
+  for (let i = 0; i < outfits.length; i++) {
+    const f = outfits[i];
+    const o = {
+      id: f.id, bgType: f.bgType, bgColor: f.bgColor, createdAt: f.createdAt,
+      photo: f.photo ? await blobToDataURL(f.photo) : null, thumb: await blobToDataURL(f.thumb),
+      layers: await Promise.all(f.layers.map(async (l) => ({ x: l.x, y: l.y, w: l.w, blob: await blobToDataURL(l.blob) }))),
+    };
+    parts.push((i ? ',' : '') + JSON.stringify(o));
+  }
+  parts.push(']}');
+  return new Blob(parts, { type: 'application/json' });
+}
+function parseBackup(text) {
+  const d = JSON.parse(text);
+  if (!d || d.app !== 'closet-lookbook' || !Array.isArray(d.items)) throw new Error('bad backup');
+  const items = d.items.map((o) => ({
+    id: String(o.id), name: o.name, category: o.category, status: o.status, cutout: !!o.cutout, createdAt: o.createdAt || Date.now(),
+    photo: dataURLToBlob(o.photo), shots: (o.shots || []).map(dataURLToBlob),
+  })).filter((o) => o.photo);
+  const outfits = (d.outfits || []).map((o) => ({
+    id: String(o.id), bgType: o.bgType, bgColor: o.bgColor, createdAt: o.createdAt || Date.now(),
+    photo: o.photo ? dataURLToBlob(o.photo) : null, thumb: dataURLToBlob(o.thumb),
+    layers: (o.layers || []).map((l) => ({ x: l.x, y: l.y, w: l.w, blob: dataURLToBlob(l.blob) })).filter((l) => l.blob),
+  })).filter((o) => o.thumb);
+  return { items, outfits };
+}
+
+/* ---------- 아이콘 ---------- */
+const ICONS = {
+  board: <><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 16l3-4 3 3 2-2 2 3" /><circle cx="9" cy="8" r="1.2" /></>,
+  closet: <><path d="M12 8.5V11" /><path d="M12 8.5a2 2 0 1 0-2-2" /><path d="M3 19l9-8 9 8z" /></>,
+  saved: <path d="M6 3h12v18l-6-4-6 4z" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  x: <path d="M6 6l12 12M18 6L6 18" />,
+  up: <path d="M12 19V5M5 12l7-7 7 7" />,
+  trash: <><path d="M4 7h16M10 11v6M14 11v6" /><path d="M6 7l1 13h10l1-13M9 7V4h6v3" /></>,
+  left: <path d="M15 5l-7 7 7 7" />,
+  right: <path d="M9 5l7 7-7 7" />,
+  image: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 16l5-5 4 4 3-3 6 6" /></>,
+  download: <><path d="M12 4v11M7 11l5 5 5-5" /><path d="M5 20h14" /></>,
+  edit: <><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></>,
+};
+function Icon({ name, className = 'h-5 w-5' }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {ICONS[name]}
+    </svg>
+  );
+}
+
+/* ---------- 공통 UI ---------- */
+function Chip({ active, onClick, children, small }) {
+  return (
+    <button
+      onClick={onClick}
+      className={'flex-none whitespace-nowrap rounded-full border transition-colors ' + (small ? 'px-3 py-1 text-[12px] ' : 'px-3.5 py-1.5 text-[13px] ') +
+        (active ? 'border-ink bg-ink text-white' : 'border-line bg-white text-mute')}
+    >{children}</button>
+  );
+}
+function ChipRow({ children }) {
+  return <div className="no-scrollbar flex min-w-0 gap-2 overflow-x-auto py-1">{children}</div>;
+}
+function Confirm({ text, okLabel = '삭제', onOk, onCancel }) {
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-6" onClick={onCancel}>
+      <div className="w-full max-w-[320px] rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <p className="text-[14px] leading-relaxed text-ink">{text}</p>
+        <div className="mt-4 flex gap-2">
+          <button onClick={onCancel} className="h-10 flex-1 rounded-full border border-line bg-white text-[14px] text-mute">취소</button>
+          <button onClick={onOk} className="h-10 flex-1 rounded-full bg-ink text-[14px] text-white">{okLabel}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+function Sheet({ title, onClose, children }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40" onClick={onClose}>
+      <div
+        className="flex max-h-[92dvh] w-full max-w-[480px] min-w-0 flex-col rounded-t-3xl bg-paper"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex flex-none items-center justify-between px-5 pb-2 pt-4">
+          <h2 className="text-[16px] font-medium">{title}</h2>
+          <button onClick={onClose} className="-mr-2 flex h-9 w-9 items-center justify-center text-mute" aria-label="닫기"><Icon name="x" /></button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5 pb-5">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- 백업 시트 ---------- */
+function BackupSheet({ itemCount, outfitCount, lastBackup, persisted, busy, onExport, onImport, onClose }) {
+  const fmt = (t) => new Date(t).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
+  const pick = (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (f) onImport(f);
+  };
+  return (
+    <Sheet title="데이터 백업" onClose={onClose}>
+      <div className="rounded-xl border border-line bg-white p-3 text-[13px] leading-relaxed">
+        <div className="flex justify-between"><span className="text-mute">옷</span><span>{itemCount}개</span></div>
+        <div className="flex justify-between"><span className="text-mute">저장한 코디</span><span>{outfitCount}개</span></div>
+        <div className="flex justify-between"><span className="text-mute">마지막 백업</span><span>{lastBackup ? fmt(lastBackup) : '없음'}</span></div>
+      </div>
+      <button onClick={onExport} disabled={busy || (itemCount === 0 && outfitCount === 0)} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-ink text-[15px] text-white disabled:opacity-35">
+        <Icon name="download" className="h-4 w-4" />{busy ? '처리 중…' : '파일로 내보내기'}
+      </button>
+      <label className={'mt-2 flex h-12 w-full cursor-pointer items-center justify-center rounded-full border border-ink text-[15px] text-ink ' + (busy ? 'pointer-events-none opacity-35' : '')}>
+        파일에서 가져오기
+        <input type="file" accept="application/json,.json" className="hidden" onChange={pick} />
+      </label>
+      <p className="mt-4 text-[12px] leading-relaxed text-mute">
+        옷과 저장한 코디가 사진까지 파일 하나(.json)로 저장돼요. 옷이 많으면 파일이 클 수 있어요.
+        같은 파일을 여러 번 불러와도 이미 있는 항목은 건너뛰어서 중복되지 않아요.
+      </p>
+      {!persisted && (
+        <p className="mt-2 rounded-lg bg-sand px-3 py-2 text-[12px] leading-relaxed text-mute">
+          이 브라우저는 앱 데이터를 자동으로 지울 수 있어요. 백업을 자주 해 두세요.
+        </p>
+      )}
+    </Sheet>
+  );
+}
+
+/* ---------- 내 옷장: 아이템 추가 ---------- */
+function AddSheet({ item, onClose, onSave }) {
+  const editing = !!item;
+  const [name, setName] = useState(item ? item.name : '');
+  const [cat, setCat] = useState(item ? item.category : '상의');
+  const [status, setStatus] = useState(item ? item.status : '보유중');
+  const [cutout, setCutout] = useState(false);
+  const [tol, setTol] = useState(38);
+  const [ver, setVer] = useState(0);
+  const srcRef = useRef(null);
+  const alphaRef = useRef(false);
+  const [picked, setPicked] = useState(!item);
+  const [mainBlob, setMainBlob] = useState(item ? item.photo : null);
+  const [proc, setProc] = useState(false);
+  const [note, setNote] = useState('');
+  const [shots, setShots] = useState(item ? item.shots : []);
+  const [saving, setSaving] = useState(false);
+  const previewURL = useTempURL(mainBlob);
+
+  useEffect(() => {
+    const src = srcRef.current;
+    if (!src) return;
+    let cancel = false;
+    setProc(true);
+    const t = setTimeout(async () => {
+      try {
+        let blob;
+        const keepType = alphaRef.current ? 'image/png' : 'image/jpeg';
+        if (cutout) {
+          const r = removeBackground(src, tol);
+          if (!r.ok) {
+            setNote('배경을 구분하기 어려워 원본을 쓰고 있어요. 민감도를 바꿔 보세요.');
+            blob = await canvasToBlob(src, keepType, 0.9);
+          } else {
+            setNote('');
+            blob = await canvasToBlob(r.canvas, 'image/png');
+          }
+        } else {
+          setNote('');
+          blob = await canvasToBlob(src, keepType, 0.9);
+        }
+        if (!cancel) setMainBlob(blob);
+      } catch (e) { /* ignore */ }
+      if (!cancel) setProc(false);
+    }, 120);
+    return () => { cancel = true; clearTimeout(t); };
+  }, [ver, cutout, tol]);
+
+  const onMain = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      alphaRef.current = /png|webp|gif/.test(f.type);
+      srcRef.current = await fileToCanvas(f, 1000);
+      setPicked(true);
+      setVer((v) => v + 1);
+    } catch (err) { setNote('사진을 열 수 없어요.'); }
+  };
+  const onShots = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    const out = [];
+    for (const f of files) {
+      try {
+        const c = await fileToCanvas(f, 1200);
+        out.push(await canvasToBlob(c, 'image/jpeg', 0.85));
+      } catch (err) { /* skip */ }
+    }
+    setShots((s) => [...s, ...out]);
+  };
+  const save = async () => {
+    if (!mainBlob || saving) return;
+    setSaving(true);
+    await onSave({ name: name.trim(), category: cat, status, photo: mainBlob, cutout: picked && srcRef.current ? cutout : (item ? item.cutout : cutout), shots });
+    onClose();
+  };
+
+  return (
+    <Sheet title={editing ? '옷 수정' : '옷 추가'} onClose={onClose}>
+      <label className="block text-[12px] text-mute">이름</label>
+      <input
+        value={name} onChange={(e) => setName(e.target.value)} maxLength={30} placeholder="예: 울 롱코트"
+        className="mt-1 h-11 w-full min-w-0 rounded-xl border border-line bg-white px-3 text-[15px] outline-none focus:border-accent"
+      />
+
+      <div className="mt-4 text-[12px] text-mute">카테고리</div>
+      <div className="mt-1 flex flex-wrap gap-2">
+        {CATS.map((c) => <Chip key={c} active={cat === c} onClick={() => setCat(c)}>{c}</Chip>)}
+      </div>
+
+      <div className="mt-4 text-[12px] text-mute">상태</div>
+      <div className="mt-1 flex gap-2">
+        {['보유중', '고민중'].map((s) => <Chip key={s} active={status === s} onClick={() => setStatus(s)}>{s}</Chip>)}
+      </div>
+
+      <div className="mt-4 text-[12px] text-mute">대표 사진</div>
+      <label className="checker mt-1 flex aspect-[4/3] w-full cursor-pointer items-center justify-center overflow-hidden rounded-xl border border-dashed border-line">
+        {previewURL ? (
+          <img src={previewURL} alt="미리보기" className="h-full w-full object-contain" />
+        ) : (
+          <span className="flex flex-col items-center gap-1 text-[13px] text-mute"><Icon name="image" className="h-6 w-6" />사진 선택</span>
+        )}
+        <input type="file" accept="image/*" className="hidden" onChange={onMain} />
+      </label>
+      {previewURL && (
+        <label className="mt-1 block text-center text-[12px] text-accent">
+          <span className="cursor-pointer underline">다른 사진으로 바꾸기</span>
+          <input type="file" accept="image/*" className="hidden" onChange={onMain} />
+        </label>
+      )}
+
+      {editing && !srcRef.current && (
+        <p className="mt-3 text-[11.5px] leading-relaxed text-mute">대표 사진을 바꾸면 배경 제거(누끼) 옵션을 다시 고를 수 있어요. 이미 처리한 사진은 원본이 없어 되돌릴 수 없어요.</p>
+      )}
+      {(!editing || srcRef.current) && (
+      <div className="mt-4 rounded-xl border border-line bg-white p-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-[14px]">배경 제거 (누끼)</div>
+            <div className="text-[11px] text-mute">{cutout ? '투명 PNG로 저장' : '원본 그대로 사용'}</div>
+          </div>
+          <button
+            onClick={() => setCutout((v) => !v)} role="switch" aria-checked={cutout}
+            className={'relative h-7 w-12 rounded-full transition-colors ' + (cutout ? 'bg-ink' : 'bg-line')}
+          >
+            <span className={'absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ' + (cutout ? 'left-[22px]' : 'left-0.5')} />
+          </button>
+        </div>
+        {cutout && (
+          <div className="mt-3">
+            <div className="flex justify-between text-[11px] text-mute"><span>민감도</span><span>{tol}</span></div>
+            <input type="range" min="10" max="90" value={tol} onChange={(e) => setTol(+e.target.value)} />
+            <p className="mt-1 text-[11px] leading-relaxed text-mute">
+              가장자리 색을 배경으로 보고 지웁니다. 단색 배경에서 잘 되고, 옷이 같이 지워지면 값을 낮춰 보세요.
+            </p>
+          </div>
+        )}
+        {proc && <div className="mt-2 text-[11px] text-accent">처리 중…</div>}
+        {note && <div className="mt-2 text-[11px] text-accent">{note}</div>}
+      </div>
+      )}
+
+      <div className="mt-4 flex items-center justify-between text-[12px] text-mute">
+        <span>착샷 (착용 사진) {shots.length}장</span>
+        <label className="cursor-pointer rounded-full border border-line bg-white px-3 py-1 text-[12px] text-ink">
+          + 추가
+          <input type="file" accept="image/*" multiple className="hidden" onChange={onShots} />
+        </label>
+      </div>
+      {shots.length > 0 && (
+        <div className="no-scrollbar mt-2 flex min-w-0 gap-2 overflow-x-auto">
+          {shots.map((b, i) => (
+            <div key={i} className="relative h-24 w-[72px] flex-none overflow-hidden rounded-lg border border-line bg-sand">
+              <img src={urlOf(b)} alt="" className="h-full w-full object-cover" />
+              <button
+                onClick={() => setShots((s) => s.filter((_, j) => j !== i))}
+                className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/55 text-white" aria-label="착샷 삭제"
+              ><Icon name="x" className="h-3 w-3" /></button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <button
+        onClick={save} disabled={!mainBlob || saving || proc}
+        className="mt-5 h-12 w-full rounded-full bg-ink text-[15px] text-white disabled:opacity-35"
+      >{saving ? '저장 중…' : mainBlob ? (editing ? '변경 사항 저장' : '옷장에 추가') : '대표 사진을 먼저 선택해 주세요'}</button>
+    </Sheet>
+  );
+}
+
+/* ---------- 착샷 뷰어 ---------- */
+function Viewer({ item, onClose, onUse }) {
+  const slides = [{ blob: item.photo, label: '대표 사진' }, ...item.shots.map((b, i) => ({ blob: b, label: '착샷 ' + (i + 1) }))];
+  const [idx, setIdx] = useState(0);
+  const sc = useRef(null);
+  const go = (i) => {
+    const el = sc.current;
+    if (!el) return;
+    const n = clamp(i, 0, slides.length - 1);
+    el.scrollTo({ left: n * el.clientWidth, behavior: 'smooth' });
+  };
+  const onScroll = () => {
+    const el = sc.current;
+    if (el) setIdx(clamp(Math.round(el.scrollLeft / el.clientWidth), 0, slides.length - 1));
+  };
+  useEffect(() => {
+    const k = (e) => { if (e.key === 'ArrowLeft') go(idx - 1); if (e.key === 'ArrowRight') go(idx + 1); if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  });
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80" onClick={onClose}>
+      <div
+        className="flex h-full w-full max-w-[480px] min-w-0 flex-col bg-paper"
+        style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex flex-none items-center justify-between px-4 py-3">
+          <div className="min-w-0">
+            <div className="truncate text-[15px] font-medium">{item.name}</div>
+            <div className="text-[12px] text-mute">{slides[idx].label} · {idx + 1}/{slides.length}</div>
+          </div>
+          <button onClick={onClose} className="flex h-9 w-9 flex-none items-center justify-center text-mute" aria-label="닫기"><Icon name="x" /></button>
+        </div>
+        <div className="relative min-h-0 flex-1">
+          <div ref={sc} onScroll={onScroll} className="no-scrollbar flex h-full min-w-0 snap-x snap-mandatory overflow-x-auto overflow-y-hidden">
+            {slides.map((s, i) => (
+              <div key={i} className="checker flex h-full w-full min-w-0 flex-none snap-center items-center justify-center">
+                <img src={urlOf(s.blob)} alt={s.label} draggable={false} className="max-h-full max-w-full object-contain" />
+              </div>
+            ))}
+          </div>
+          {slides.length > 1 && idx > 0 && (
+            <button onClick={() => go(idx - 1)} className="absolute left-2 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/85 shadow" aria-label="이전"><Icon name="left" /></button>
+          )}
+          {slides.length > 1 && idx < slides.length - 1 && (
+            <button onClick={() => go(idx + 1)} className="absolute right-2 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/85 shadow" aria-label="다음"><Icon name="right" /></button>
+          )}
+        </div>
+        <div className="flex flex-none flex-col items-center gap-3 px-4 py-3">
+          <div className="flex gap-1.5">
+            {slides.map((_, i) => <span key={i} className={'h-1.5 rounded-full transition-all ' + (i === idx ? 'w-4 bg-ink' : 'w-1.5 bg-line')} />)}
+          </div>
+          <button onClick={() => onUse(slides[idx].blob, idx === 0)} className="h-12 w-full rounded-full bg-ink text-[15px] text-white">이 사진으로 코디하기</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- 탭 1: 코디 보드 ---------- */
+function BoardTab({ items, board, setBoard, sel, setSel, addLayer, onSave, onExport, busy, goCloset }) {
+  const canvasRef = useRef(null);
+  const drag = useRef(null);
+  const [cat, setCat] = useState('전체');
+  const [askClear, setAskClear] = useState(false);
+
+  const setLayer = (id, patch) => setBoard((b) => ({ ...b, layers: b.layers.map((l) => (l.uid === id ? { ...l, ...patch } : l)) }));
+  const selLayer = board.layers.find((l) => l.uid === sel) || null;
+
+  const bringFront = () => {
+    if (!selLayer) return;
+    setBoard((b) => ({ ...b, layers: [...b.layers.filter((l) => l.uid !== sel), b.layers.find((l) => l.uid === sel)] }));
+  };
+  const removeSel = () => {
+    if (!selLayer) return;
+    setBoard((b) => ({ ...b, layers: b.layers.filter((l) => l.uid !== sel) }));
+    setSel(null);
+  };
+  const onBgPhoto = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const c = await fileToCanvas(f, 1600);
+      const blob = await canvasToBlob(c, 'image/jpeg', 0.85);
+      setBoard((b) => ({ ...b, photo: blob, bgType: 'photo' }));
+    } catch (err) { /* ignore */ }
+  };
+
+  const bgStyle = board.bgType === 'photo' && board.photo
+    ? { backgroundImage: 'url("' + urlOf(board.photo) + '")', backgroundSize: 'cover', backgroundPosition: 'center' }
+    : { backgroundColor: board.bgColor };
+
+  const shown = cat === '전체' ? items : items.filter((i) => i.category === cat);
+
+  return (
+    <div className="pb-4">
+      {/* 배경 선택 */}
+      <div className="mb-2 text-[12px] text-mute">배경</div>
+      <div className="no-scrollbar flex min-w-0 items-center gap-2.5 overflow-x-auto py-1">
+        {BGS.map((b) => {
+          const active = board.bgType === 'color' && board.bgColor === b.color;
+          return (
+            <button key={b.id} onClick={() => setBoard((s) => ({ ...s, bgType: 'color', bgColor: b.color }))} className="flex flex-none flex-col items-center gap-1" aria-label={b.name}>
+              <span className={'block h-9 w-9 rounded-full border-2 ' + (active ? 'border-accent' : 'border-line')} style={{ backgroundColor: b.color }} />
+              <span className={'text-[10px] ' + (active ? 'text-ink' : 'text-mute')}>{b.name}</span>
+            </button>
+          );
+        })}
+        {board.photo && (
+          <button onClick={() => setBoard((s) => ({ ...s, bgType: 'photo' }))} className="flex flex-none flex-col items-center gap-1" aria-label="내 배경 사진">
+            <span className={'block h-9 w-9 rounded-full border-2 bg-cover bg-center ' + (board.bgType === 'photo' ? 'border-accent' : 'border-line')} style={{ backgroundImage: 'url("' + urlOf(board.photo) + '")' }} />
+            <span className={'text-[10px] ' + (board.bgType === 'photo' ? 'text-ink' : 'text-mute')}>내 사진</span>
+          </button>
+        )}
+        <label className="flex flex-none cursor-pointer flex-col items-center gap-1">
+          <span className="flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-mute text-mute"><Icon name="plus" className="h-4 w-4" /></span>
+          <span className="text-[10px] text-mute">장소 사진</span>
+          <input type="file" accept="image/*" className="hidden" onChange={onBgPhoto} />
+        </label>
+      </div>
+
+      {/* 캔버스 */}
+      <div
+        ref={canvasRef}
+        onPointerDown={() => setSel(null)}
+        className="relative mt-2 w-full select-none overflow-hidden rounded-xl border border-line"
+        style={{ aspectRatio: '3 / 4', touchAction: 'pan-y', ...bgStyle }}
+      >
+        {board.layers.length === 0 && (
+          <div className={'pointer-events-none absolute inset-0 flex items-center justify-center px-8 text-center text-[13px] leading-relaxed ' + (board.bgType === 'color' && board.bgColor === '#3B3E43' ? 'text-white/60' : 'text-mute')}>
+            아래 옷 목록에서 아이템을 누르면<br />여기에 올라와요
+          </div>
+        )}
+        {board.layers.map((l) => (
+          <img
+            key={l.uid} src={urlOf(l.blob)} alt="" draggable={false} className="layer"
+            style={{
+              left: l.x * 100 + '%', top: l.y * 100 + '%', width: l.w * 100 + '%', transform: 'translate(-50%, -50%)',
+              outline: sel === l.uid ? '1.5px dashed #8A6F52' : 'none', outlineOffset: 2,
+              boxShadow: sel === l.uid ? '0 0 0 4px rgba(255,255,255,0.55)' : 'none',
+            }}
+            onDragStart={(e) => e.preventDefault()}
+            onContextMenu={(e) => e.preventDefault()}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              setSel(l.uid);
+              const r = canvasRef.current.getBoundingClientRect();
+              drag.current = { id: l.uid, sx: e.clientX, sy: e.clientY, ox: l.x, oy: l.y, w: r.width, h: r.height };
+              try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+            }}
+            onPointerMove={(e) => {
+              const d = drag.current;
+              if (!d || d.id !== l.uid) return;
+              setLayer(l.uid, { x: clamp(d.ox + (e.clientX - d.sx) / d.w, 0, 1), y: clamp(d.oy + (e.clientY - d.sy) / d.h, 0, 1) });
+            }}
+            onPointerUp={() => { drag.current = null; }}
+            onPointerCancel={() => { drag.current = null; }}
+          />
+        ))}
+      </div>
+
+      {/* 선택 아이템 컨트롤 */}
+      <div className="mt-3 rounded-xl border border-line bg-white p-3">
+        <div className="flex items-center gap-3">
+          <span className="w-8 flex-none text-[12px] text-mute">크기</span>
+          <input
+            type="range" min="8" max="100" disabled={!selLayer}
+            value={selLayer ? Math.round(selLayer.w * 100) : 40}
+            onChange={(e) => selLayer && setLayer(selLayer.uid, { w: +e.target.value / 100 })}
+            className="disabled:opacity-40"
+          />
+        </div>
+        <div className="mt-3 flex gap-2">
+          <button onClick={bringFront} disabled={!selLayer} className="flex h-10 min-w-0 flex-1 items-center justify-center gap-1 rounded-full border border-line text-[12.5px] disabled:opacity-35"><Icon name="up" className="h-4 w-4" />맨 앞으로</button>
+          <button onClick={removeSel} disabled={!selLayer} className="flex h-10 min-w-0 flex-1 items-center justify-center gap-1 rounded-full border border-line text-[12.5px] disabled:opacity-35"><Icon name="trash" className="h-4 w-4" />선택 삭제</button>
+          <button onClick={() => setAskClear(true)} disabled={board.layers.length === 0} className="flex h-10 min-w-0 flex-1 items-center justify-center rounded-full border border-line text-[12.5px] disabled:opacity-35">전체 비우기</button>
+        </div>
+        {!selLayer && board.layers.length > 0 && <p className="mt-2 text-[11px] text-mute">캔버스의 아이템을 눌러 선택하면 크기를 조절할 수 있어요.</p>}
+      </div>
+
+      {/* 저장 / 다운로드 */}
+      <div className="mt-3 flex gap-2">
+        <button onClick={onSave} disabled={busy} className="h-12 min-w-0 flex-1 rounded-full bg-ink text-[14px] text-white disabled:opacity-40">코디 저장</button>
+        <button onClick={onExport} disabled={busy} className="flex h-12 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full border border-ink text-[14px] text-ink disabled:opacity-40">
+          <Icon name="download" className="h-4 w-4" />{busy ? '합성 중…' : 'PNG 저장'}
+        </button>
+      </div>
+
+      {/* 옷 목록 */}
+      <div className="mb-1 mt-6 text-[12px] text-mute">내 옷 (탭하면 캔버스에 올라가요)</div>
+      <ChipRow>{['전체', ...CATS].map((c) => <Chip key={c} small active={cat === c} onClick={() => setCat(c)}>{c}</Chip>)}</ChipRow>
+      {items.length === 0 ? (
+        <div className="mt-2 rounded-xl border border-dashed border-line px-4 py-6 text-center text-[13px] text-mute">
+          아직 등록한 옷이 없어요.
+          <button onClick={goCloset} className="mt-2 block w-full text-accent underline">내 옷장에서 추가하기</button>
+        </div>
+      ) : shown.length === 0 ? (
+        <div className="mt-2 rounded-xl border border-dashed border-line px-4 py-6 text-center text-[13px] text-mute">이 카테고리에는 옷이 없어요.</div>
+      ) : (
+        <div className="no-scrollbar mt-2 flex min-w-0 gap-2.5 overflow-x-auto pb-1">
+          {shown.map((it) => (
+            <button key={it.id} onClick={() => addLayer(it.photo, DEFAULT_W[it.category] || 0.4)} className="w-[76px] flex-none text-left">
+              <span className={'checker flex h-[96px] w-[76px] items-center justify-center overflow-hidden rounded-lg border ' + (it.status === '고민중' ? 'border-dashed border-accent' : 'border-line')}>
+                <img src={urlOf(it.photo)} alt={it.name} draggable={false} className="h-full w-full object-contain" />
+              </span>
+              <span className="mt-1 block truncate text-[11px] text-mute">{it.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {askClear && (
+        <Confirm text="캔버스의 모든 아이템을 비울까요?" okLabel="비우기" onCancel={() => setAskClear(false)}
+          onOk={() => { setBoard((b) => ({ ...b, layers: [] })); setSel(null); setAskClear(false); }} />
+      )}
+    </div>
+  );
+}
+
+/* ---------- 탭 2: 내 옷장 ---------- */
+function ClosetTab({ items, lastBackup, onBackup, onAdd, onEdit, onToggle, onDelete, onOpen }) {
+  const [cat, setCat] = useState('전체');
+  const [st, setSt] = useState('전체');
+  const [askDel, setAskDel] = useState(null);
+  const shown = items.filter((i) => (cat === '전체' || i.category === cat) && (st === '전체' || i.status === st));
+  const needBackup = items.length > 0 && (!lastBackup || Date.now() - lastBackup > 14 * 86400000);
+  return (
+    <div className="pb-4">
+      {needBackup && (
+        <div className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-sand px-3 py-2.5 text-[12px] leading-relaxed text-mute">
+          <span className="min-w-0">{lastBackup ? '백업한 지 오래됐어요.' : '아직 백업한 적이 없어요.'} 데이터가 지워지기 전에 파일로 저장해 두세요.</span>
+          <button onClick={onBackup} className="h-8 flex-none rounded-full bg-ink px-3 text-[12px] text-white">백업하기</button>
+        </div>
+      )}
+      <ChipRow>{['전체', ...CATS].map((c) => <Chip key={c} active={cat === c} onClick={() => setCat(c)}>{c}</Chip>)}</ChipRow>
+      <div className="mt-1 flex gap-2 py-1">
+        {['전체', '보유중', '고민중'].map((s) => <Chip key={s} small active={st === s} onClick={() => setSt(s)}>{s}</Chip>)}
+      </div>
+      <div className="mt-2 flex items-center justify-between">
+        <span className="text-[12px] text-mute">{shown.length}개</span>
+        <button onClick={onAdd} className="flex h-9 items-center gap-1 rounded-full bg-ink px-4 text-[13px] text-white"><Icon name="plus" className="h-4 w-4" />옷 추가</button>
+      </div>
+
+      {items.length === 0 ? (
+        <div className="mt-6 rounded-xl border border-dashed border-line px-4 py-10 text-center text-[13px] leading-relaxed text-mute">
+          옷장이 비어 있어요.<br />사진을 올려 첫 번째 옷을 추가해 보세요.
+        </div>
+      ) : shown.length === 0 ? (
+        <div className="mt-6 rounded-xl border border-dashed border-line px-4 py-10 text-center text-[13px] text-mute">조건에 맞는 옷이 없어요.</div>
+      ) : (
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          {shown.map((it) => (
+            <div key={it.id} className="min-w-0 overflow-hidden rounded-xl border border-line bg-white">
+              <div className="checker relative aspect-[3/4] w-full">
+                <button onClick={() => onOpen(it)} className="block h-full w-full" aria-label={it.name + ' 크게 보기'}>
+                  <img src={urlOf(it.photo)} alt={it.name} draggable={false} className="h-full w-full object-contain" />
+                </button>
+                <button
+                  onClick={() => onToggle(it)}
+                  className={'absolute left-2 top-2 rounded-full px-2.5 py-1 text-[11px] ' + (it.status === '보유중' ? 'bg-ink text-white' : 'border border-dashed border-accent bg-white text-accent')}
+                >{it.status}</button>
+              </div>
+              <div className="p-2.5">
+                <div className="truncate text-[13px]">{it.name}</div>
+                <div className="text-[11px] text-mute">{it.category}</div>
+                <div className="mt-2 flex items-center gap-2">
+                  <button onClick={() => onOpen(it)} className="h-8 min-w-0 flex-1 rounded-full border border-line text-[12px]">착샷 {it.shots.length}장</button>
+                  <button onClick={() => onEdit(it)} className="flex h-8 w-8 flex-none items-center justify-center rounded-full text-mute" aria-label={it.name + ' 수정'}><Icon name="edit" className="h-4 w-4" /></button>
+                  <button onClick={() => setAskDel(it)} className="flex h-8 w-8 flex-none items-center justify-center rounded-full text-mute" aria-label="삭제"><Icon name="trash" className="h-4 w-4" /></button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {askDel && (
+        <Confirm text={'"' + askDel.name + '"을(를) 옷장에서 삭제할까요? 이미 저장한 코디에는 영향이 없어요.'} onCancel={() => setAskDel(null)}
+          onOk={() => { onDelete(askDel); setAskDel(null); }} />
+      )}
+    </div>
+  );
+}
+
+/* ---------- 탭 3: 저장한 코디 ---------- */
+function SavedTab({ outfits, onLoad, onDelete }) {
+  const [askDel, setAskDel] = useState(null);
+  const fmt = (t) => {
+    const d = new Date(t);
+    return d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' }) + ' ' + d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+  };
+  if (outfits.length === 0) {
+    return (
+      <div className="mt-6 rounded-xl border border-dashed border-line px-4 py-10 text-center text-[13px] leading-relaxed text-mute">
+        저장한 코디가 없어요.<br />코디 보드에서 '코디 저장'을 눌러 보세요.
+      </div>
+    );
+  }
+  return (
+    <div className="pb-4">
+      <div className="mb-2 text-[12px] text-mute">{outfits.length}개</div>
+      <div className="grid grid-cols-2 gap-3">
+        {outfits.map((o) => (
+          <div key={o.id} className="min-w-0 overflow-hidden rounded-xl border border-line bg-white">
+            <img src={urlOf(o.thumb)} alt="저장한 코디" draggable={false} className="aspect-[3/4] w-full object-cover" />
+            <div className="p-2.5">
+              <div className="text-[11px] text-mute">{fmt(o.createdAt)}</div>
+              <div className="mt-2 flex gap-2">
+                <button onClick={() => onLoad(o)} className="h-8 min-w-0 flex-1 rounded-full bg-ink text-[12px] text-white">보드에 불러오기</button>
+                <button onClick={() => setAskDel(o)} className="flex h-8 w-8 flex-none items-center justify-center rounded-full text-mute" aria-label="삭제"><Icon name="trash" className="h-4 w-4" /></button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+      {askDel && <Confirm text="이 코디를 삭제할까요?" onCancel={() => setAskDel(null)} onOk={() => { onDelete(askDel); setAskDel(null); }} />}
+    </div>
+  );
+}
+
+/* ---------- 앱 ---------- */
+function App() {
+  const [tab, setTab] = useState('board');
+  const [items, setItems] = useState([]);
+  const [outfits, setOutfits] = useState([]);
+  const [board, setBoard] = useState(EMPTY_BOARD);
+  const [sel, setSel] = useState(null);
+  const [ready, setReady] = useState(false);
+  const [storageOk, setStorageOk] = useState(true);
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [viewing, setViewing] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [bkBusy, setBkBusy] = useState(false);
+  const [lastBackup, setLastBackup] = useState(0);
+  const [persisted, setPersisted] = useState(false);
+  const [toast, setToast] = useState('');
+  const mainRef = useRef(null);
+  const toastTimer = useRef(null);
+
+  const say = useCallback((m) => {
+    setToast(m);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(''), 2200);
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [its, ots, kvs] = await Promise.all([dbAll('items'), dbAll('outfits'), dbAll('kv')]);
+        setStorageOk(dbOK);
+        setItems(its.sort((a, b) => b.createdAt - a.createdAt));
+        setOutfits(ots.sort((a, b) => b.createdAt - a.createdAt));
+        const saved = kvs.find((k) => k.key === 'board');
+        if (saved && saved.value) setBoard({ ...EMPTY_BOARD, ...saved.value });
+        const lb = kvs.find((k) => k.key === 'lastBackup');
+        if (lb && lb.value) setLastBackup(lb.value);
+      } catch (e) { setStorageOk(false); }
+      try {
+        if (navigator.storage && navigator.storage.persisted) setPersisted(await navigator.storage.persisted());
+        if (navigator.storage && navigator.storage.persist) setPersisted(await navigator.storage.persist());
+      } catch (e) { /* ignore */ }
+      setReady(true);
+    })();
+  }, []);
+
+  // 보드 자동 저장
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => { dbPut('kv', { key: 'board', value: board }); }, 600);
+    return () => clearTimeout(t);
+  }, [board, ready]);
+
+  useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0; }, [tab]);
+
+  const addLayer = (blob, w) => {
+    const id = uid();
+    setBoard((b) => {
+      const n = b.layers.length % 5;
+      return { ...b, layers: [...b.layers, { uid: id, blob, x: clamp(0.5 + (n - 2) * 0.05, 0.1, 0.9), y: clamp(0.45 + (n - 2) * 0.05, 0.1, 0.9), w }] };
+    });
+    setSel(id);
+  };
+
+  const saveItem = async (data) => {
+    const count = items.filter((i) => i.category === data.category).length;
+    const item = {
+      id: uid(), name: data.name || data.category + ' ' + (count + 1), category: data.category, status: data.status,
+      photo: data.photo, cutout: data.cutout, shots: data.shots, createdAt: Date.now(),
+    };
+    setItems((s) => [item, ...s]);
+    const ok = await dbPut('items', item);
+    say(ok || !dbOK ? '옷장에 추가했어요' : '저장 공간이 부족할 수 있어요');
+  };
+  const updateItem = async (id, data) => {
+    const old = items.find((x) => x.id === id);
+    if (!old) return;
+    const count = items.filter((i) => i.category === data.category && i.id !== id).length;
+    const n = {
+      ...old, name: data.name || data.category + ' ' + (count + 1), category: data.category, status: data.status,
+      photo: data.photo, cutout: data.cutout, shots: data.shots,
+    };
+    setItems((s) => s.map((x) => (x.id === id ? n : x)));
+    const ok = await dbPut('items', n);
+    say(ok || !dbOK ? '수정했어요' : '저장 공간이 부족할 수 있어요');
+  };
+  const toggleStatus = async (it) => {
+    const n = { ...it, status: it.status === '보유중' ? '고민중' : '보유중' };
+    setItems((s) => s.map((x) => (x.id === it.id ? n : x)));
+    await dbPut('items', n);
+  };
+  const deleteItem = async (it) => {
+    setItems((s) => s.filter((x) => x.id !== it.id));
+    await dbDel('items', it.id);
+    say('삭제했어요');
+  };
+
+  const saveOutfit = async () => {
+    if (board.layers.length === 0) { say('캔버스가 비어 있어요'); return; }
+    setBusy(true);
+    try {
+      const c = await composeBoard(board, 360, 480);
+      const thumb = await canvasToBlob(c, 'image/jpeg', 0.85);
+      const o = {
+        id: uid(), bgType: board.bgType, bgColor: board.bgColor, photo: board.photo,
+        layers: board.layers.map(({ blob, x, y, w }) => ({ blob, x, y, w })), thumb, createdAt: Date.now(),
+      };
+      setOutfits((s) => [o, ...s]);
+      await dbPut('outfits', o);
+      say('저장한 코디에 담았어요');
+    } catch (e) { say('저장하지 못했어요'); }
+    setBusy(false);
+  };
+  const loadOutfit = (o) => {
+    setBoard({ bgType: o.bgType, bgColor: o.bgColor, photo: o.photo || null, layers: o.layers.map((l) => ({ ...l, uid: uid() })) });
+    setSel(null);
+    setTab('board');
+    say('보드에 불러왔어요');
+  };
+  const deleteOutfit = async (o) => {
+    setOutfits((s) => s.filter((x) => x.id !== o.id));
+    await dbDel('outfits', o.id);
+  };
+
+  const exportPng = async () => {
+    if (board.layers.length === 0) { say('캔버스가 비어 있어요'); return; }
+    setBusy(true);
+    try {
+      const c = await composeBoard(board, 1080, 1440);
+      const blob = await canvasToBlob(c, 'image/png');
+      const d = new Date();
+      const p = (n) => String(n).padStart(2, '0');
+      const name = 'coordi-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + '.png';
+      const r = await saveFile(blob, name);
+      if (r === 'saved') say('이미지를 저장했어요');
+      else if (r !== 'declined') setPreview(blob);
+    } catch (e) { say('이미지를 만들지 못했어요'); }
+    setBusy(false);
+  };
+
+  const exportBackup = async () => {
+    if (bkBusy) return;
+    setBkBusy(true);
+    try {
+      const blob = await buildBackup(items, outfits);
+      const d = new Date();
+      const p = (n) => String(n).padStart(2, '0');
+      const name = 'closet-backup-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '.json';
+      const r = await saveFile(blob, name);
+      if (r === 'saved') {
+        const ts = Date.now();
+        setLastBackup(ts);
+        await dbPut('kv', { key: 'lastBackup', value: ts });
+        say('백업 파일을 저장했어요');
+      } else if (r !== 'declined') say('이 환경에서는 파일을 저장할 수 없어요');
+    } catch (e) { say('백업 파일을 만들지 못했어요'); }
+    setBkBusy(false);
+  };
+  const importBackup = async (file) => {
+    if (bkBusy) return;
+    setBkBusy(true);
+    try {
+      const d = parseBackup(await file.text());
+      const haveI = new Set(items.map((i) => i.id));
+      const haveO = new Set(outfits.map((o) => o.id));
+      const newI = d.items.filter((i) => !haveI.has(i.id));
+      const newO = d.outfits.filter((o) => !haveO.has(o.id));
+      for (const it of newI) await dbPut('items', it);
+      for (const o of newO) await dbPut('outfits', o);
+      setItems((s) => [...newI, ...s].sort((a, b) => b.createdAt - a.createdAt));
+      setOutfits((s) => [...newO, ...s].sort((a, b) => b.createdAt - a.createdAt));
+      say('옷 ' + newI.length + '개, 코디 ' + newO.length + '개를 불러왔어요');
+    } catch (e) { say('백업 파일을 읽지 못했어요'); }
+    setBkBusy(false);
+  };
+
+  const useViewerPhoto = (blob, isMain) => {
+    const it = viewing;
+    addLayer(blob, isMain ? (DEFAULT_W[it.category] || 0.4) : 0.85);
+    setViewing(null);
+    setTab('board');
+  };
+
+  const TABS = [
+    { id: 'board', label: '코디 보드', icon: 'board' },
+    { id: 'closet', label: '내 옷장', icon: 'closet' },
+    { id: 'saved', label: '저장한 코디', icon: 'saved' },
+  ];
+
+  return (
+    <div className="relative mx-auto flex h-[100dvh] w-full max-w-[480px] flex-col overflow-hidden border-x border-line bg-paper text-ink" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      <header className="flex flex-none items-end justify-between px-5 pb-2 pt-4">
+        <div className="min-w-0">
+          <div className="text-[10px] tracking-[0.28em] text-mute">MY LOOKBOOK</div>
+          <h1 className="text-[21px] font-medium leading-tight">{TABS.find((t) => t.id === tab).label}</h1>
+        </div>
+        <button onClick={() => setBackupOpen(true)} className="flex h-9 flex-none items-center gap-1 rounded-full border border-line bg-white px-3 text-[12px] text-ink">
+          <Icon name="download" className="h-3.5 w-3.5" />백업
+        </button>
+      </header>
+      {!storageOk && (
+        <div className="mx-4 mb-2 flex-none rounded-lg bg-sand px-3 py-2 text-[11.5px] leading-relaxed text-mute">
+          이 환경에서는 브라우저 저장소를 쓸 수 없어요. 새로고침하면 데이터가 사라질 수 있어요. 백업을 자주 해 두세요.
+        </div>
+      )}
+      <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-6" style={{ overscrollBehaviorY: 'contain' }}>
+        {!ready ? (
+          <div className="py-16 text-center text-[13px] text-mute">불러오는 중…</div>
+        ) : tab === 'board' ? (
+          <BoardTab items={items} board={board} setBoard={setBoard} sel={sel} setSel={setSel} addLayer={addLayer}
+            onSave={saveOutfit} onExport={exportPng} busy={busy} goCloset={() => setTab('closet')} />
+        ) : tab === 'closet' ? (
+          <ClosetTab items={items} lastBackup={lastBackup} onBackup={() => setBackupOpen(true)} onAdd={() => setAdding(true)} onEdit={setEditing} onToggle={toggleStatus} onDelete={deleteItem} onOpen={setViewing} />
+        ) : (
+          <SavedTab outfits={outfits} onLoad={loadOutfit} onDelete={deleteOutfit} />
+        )}
+      </main>
+      <nav className="flex flex-none border-t border-line bg-paper" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+        {TABS.map((t) => (
+          <button key={t.id} onClick={() => setTab(t.id)} className={'relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 ' + (tab === t.id ? 'text-ink' : 'text-mute')}>
+            {tab === t.id && <span className="absolute left-1/2 top-0 h-[2px] w-8 -translate-x-1/2 bg-ink" />}
+            <Icon name={t.icon} className="h-[22px] w-[22px]" />
+            <span className="text-[11px]">{t.label}</span>
+          </button>
+        ))}
+      </nav>
+
+      {toast && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[80] flex justify-center px-6">
+          <div className="rounded-full bg-ink px-4 py-2 text-[13px] text-white shadow-lg">{toast}</div>
+        </div>
+      )}
+      {backupOpen && (
+        <BackupSheet itemCount={items.length} outfitCount={outfits.length} lastBackup={lastBackup} persisted={persisted} busy={bkBusy}
+          onExport={exportBackup} onImport={importBackup} onClose={() => setBackupOpen(false)} />
+      )}
+      {adding && <AddSheet onClose={() => setAdding(false)} onSave={saveItem} />}
+      {editing && <AddSheet key={editing.id} item={editing} onClose={() => setEditing(null)} onSave={(d) => updateItem(editing.id, d)} />}
+      {viewing && <Viewer item={viewing} onClose={() => setViewing(null)} onUse={useViewerPhoto} />}
+      {preview && <PreviewModal blob={preview} onClose={() => setPreview(null)} />}
+    </div>
+  );
+}
+
+function PreviewModal({ blob, onClose }) {
+  const url = useTempURL(blob);
+  return (
+    <Sheet title="코디 이미지" onClose={onClose}>
+      <p className="mb-3 text-[12.5px] leading-relaxed text-mute">이 환경에서는 바로 저장할 수 없어요. 이미지를 길게 눌러 사진에 저장하거나 공유하세요.</p>
+      {url && <img src={url} alt="합성된 코디" className="w-full rounded-xl border border-line" />}
+    </Sheet>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+<script>
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !(window.claude && window.claude.use)) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('sw.js').catch(function () {});
+  });
+}
+</script>
+</body>
+</html>
