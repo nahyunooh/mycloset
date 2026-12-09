@@ -833,9 +833,9 @@ function BoardTab({ items, board, setBoard, sel, setSel, addLayer, onSave, onExp
         {places.map((p) => {
           const active = board.bgType === 'photo' && board.placeId === p.id;
           return (
-            <button key={p.id} onClick={() => setBoard((s) => ({ ...s, bgType: 'photo', photo: p.blob, placeId: p.id }))} className="flex w-[52px] flex-none flex-col items-center gap-1" aria-label={p.name}>
+            <button key={p.id} onClick={() => setBoard((s) => ({ ...s, bgType: 'photo', photo: p.blob, placeId: p.id }))} className="flex flex-none flex-col items-center gap-1" aria-label={p.name}>
               <span className={'block h-9 w-9 rounded-full border-2 bg-cover bg-center ' + (active ? 'border-accent' : 'border-line')} style={{ backgroundImage: 'url("' + urlOf(p.blob) + '")' }} />
-              <span className={'w-full truncate text-center text-[10px] ' + (active ? 'text-ink' : 'text-mute')}>{p.name}</span>
+              <span className={'block max-w-[44px] truncate text-center text-[10px] ' + (active ? 'text-ink' : 'text-mute')}>{p.name}</span>
             </button>
           );
         })}
