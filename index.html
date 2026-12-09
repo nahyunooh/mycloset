@@ -168,7 +168,7 @@ async function fileToCanvas(file, max) {
 const canvasToBlob = (c, type = 'image/png', q = 0.9) => new Promise((res) => c.toBlob((b) => res(b), type, q));
 
 /* 경량 누끼: 가장자리 배경색 기준 flood-fill */
-function removeBackground(src, tol) {
+function removeBackground(src, tol, holes) {
   const w = src.width, h = src.height;
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -201,6 +201,34 @@ function removeBackground(src, tol) {
     if (x < w - 1) tryPush(p + 1);
     if (p >= w) tryPush(p - w);
     if (p < w * (h - 1)) tryPush(p + w);
+  }
+  // 안쪽에 갇힌 배경(다리 사이, 가방 손잡이 안 등): 배경색과 비슷한 큰 덩어리를 추가로 지운다
+  if (holes) {
+    const lt = Math.min(tol * 1.6, 160), lt2 = lt * lt;
+    const minArea = Math.max(200, Math.round(w * h * 0.0015));
+    const seen = new Uint8Array(w * h);
+    const comp = new Int32Array(w * h);
+    const nearL = (p) => {
+      const i = p * 4;
+      const dr = d[i] - br, dg = d[i + 1] - bg, db = d[i + 2] - bb;
+      return dr * dr + dg * dg + db * db <= lt2;
+    };
+    const pushL = (q) => { if (!bgm[q] && !seen[q] && nearL(q)) { seen[q] = 1; stack[sp++] = q; } };
+    for (let s = 0; s < w * h; s++) {
+      if (bgm[s] || seen[s] || !nearL(s)) continue;
+      let n = 0;
+      sp = 0; stack[sp++] = s; seen[s] = 1;
+      while (sp > 0) {
+        const p = stack[--sp];
+        comp[n++] = p;
+        const x = p % w;
+        if (x > 0) pushL(p - 1);
+        if (x < w - 1) pushL(p + 1);
+        if (p >= w) pushL(p - w);
+        if (p < w * (h - 1)) pushL(p + w);
+      }
+      if (n >= minArea) for (let k = 0; k < n; k++) bgm[comp[k]] = 1;
+    }
   }
   let bgCount = 0;
   for (let p = 0; p < w * h; p++) if (bgm[p]) bgCount++;
@@ -456,6 +484,7 @@ function AddSheet({ item, onClose, onSave }) {
   const [status, setStatus] = useState(item ? item.status : '보유중');
   const [cutout, setCutout] = useState(false);
   const [tol, setTol] = useState(38);
+  const [holes, setHoles] = useState(true);
   const [ver, setVer] = useState(0);
   const srcRef = useRef(null);
   const alphaRef = useRef(false);
@@ -477,7 +506,7 @@ function AddSheet({ item, onClose, onSave }) {
         let blob;
         const keepType = alphaRef.current ? 'image/png' : 'image/jpeg';
         if (cutout) {
-          const r = removeBackground(src, tol);
+          const r = removeBackground(src, tol, holes);
           if (!r.ok) {
             setNote('배경을 구분하기 어려워 원본을 쓰고 있어요. 민감도를 바꿔 보세요.');
             blob = await canvasToBlob(src, keepType, 0.9);
@@ -494,7 +523,7 @@ function AddSheet({ item, onClose, onSave }) {
       if (!cancel) setProc(false);
     }, 120);
     return () => { cancel = true; clearTimeout(t); };
-  }, [ver, cutout, tol]);
+  }, [ver, cutout, tol, holes]);
 
   const onMain = async (e) => {
     const f = e.target.files && e.target.files[0];
@@ -581,6 +610,10 @@ function AddSheet({ item, onClose, onSave }) {
           <div className="mt-3">
             <div className="flex justify-between text-[11px] text-mute"><span>민감도</span><span>{tol}</span></div>
             <input type="range" min="10" max="90" value={tol} onChange={(e) => setTol(+e.target.value)} />
+            <label className="mt-2 flex cursor-pointer items-start gap-2 text-[12px] text-ink">
+              <input type="checkbox" checked={holes} onChange={(e) => setHoles(e.target.checked)} className="mt-0.5 h-4 w-4 flex-none" style={{ accentColor: '#8A6F52' }} />
+              <span>안쪽 빈 공간도 지우기 <span className="text-mute">(다리 사이, 손잡이 안 등). 흰 옷이 같이 지워지면 끄세요.</span></span>
+            </label>
             <p className="mt-1 text-[11px] leading-relaxed text-mute">
               가장자리 색을 배경으로 보고 지웁니다. 단색 배경에서 잘 되고, 옷이 같이 지워지면 값을 낮춰 보세요.
             </p>
