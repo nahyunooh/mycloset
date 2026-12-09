@@ -57,7 +57,8 @@ const BGS = [
   { id: 'charcoal', name: '차콜', color: '#3B3E43' },
 ];
 const DEFAULT_W = { '아우터': 0.6, '상의': 0.5, '하의': 0.45, '신발': 0.3, '모자': 0.28, '목도리': 0.34, '장갑': 0.22, '가방': 0.34, '악세사리': 0.2 };
-const EMPTY_BOARD = { bgType: 'color', bgColor: '#FFFFFF', photo: null, layers: [] };
+const EMPTY_BOARD = { bgType: 'color', bgColor: '#FFFFFF', photo: null, placeId: null, layers: [] };
+const MAX_PLACES = 10;
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -297,7 +298,7 @@ function dataURLToBlob(u) {
   for (let k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
   return new Blob([arr], { type: mime });
 }
-async function buildBackup(items, outfits) {
+async function buildBackup(items, outfits, places) {
   const parts = ['{"app":"closet-lookbook","version":1,"exportedAt":' + Date.now() + ',"items":['];
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
@@ -317,6 +318,12 @@ async function buildBackup(items, outfits) {
     };
     parts.push((i ? ',' : '') + JSON.stringify(o));
   }
+  parts.push('],"places":[');
+  const pl = places || [];
+  for (let i = 0; i < pl.length; i++) {
+    const p = pl[i];
+    parts.push((i ? ',' : '') + JSON.stringify({ id: p.id, name: p.name, createdAt: p.createdAt, blob: await blobToDataURL(p.blob) }));
+  }
   parts.push(']}');
   return new Blob(parts, { type: 'application/json' });
 }
@@ -332,7 +339,10 @@ function parseBackup(text) {
     photo: o.photo ? dataURLToBlob(o.photo) : null, thumb: dataURLToBlob(o.thumb),
     layers: (o.layers || []).map((l) => ({ x: l.x, y: l.y, w: l.w, blob: dataURLToBlob(l.blob) })).filter((l) => l.blob),
   })).filter((o) => o.thumb);
-  return { items, outfits };
+  const places = (d.places || []).map((o) => ({
+    id: String(o.id), name: o.name || '장소', createdAt: o.createdAt || Date.now(), blob: dataURLToBlob(o.blob),
+  })).filter((o) => o.blob);
+  return { items, outfits, places };
 }
 
 /* ---------- 아이콘 ---------- */
@@ -403,7 +413,7 @@ function Sheet({ title, onClose, children }) {
 }
 
 /* ---------- 백업 시트 ---------- */
-function BackupSheet({ itemCount, outfitCount, lastBackup, persisted, busy, onExport, onImport, onClose }) {
+function BackupSheet({ itemCount, outfitCount, placeCount, lastBackup, persisted, busy, onExport, onImport, onClose }) {
   const fmt = (t) => new Date(t).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
   const pick = (e) => {
     const f = e.target.files && e.target.files[0];
@@ -415,9 +425,10 @@ function BackupSheet({ itemCount, outfitCount, lastBackup, persisted, busy, onEx
       <div className="rounded-xl border border-line bg-white p-3 text-[13px] leading-relaxed">
         <div className="flex justify-between"><span className="text-mute">옷</span><span>{itemCount}개</span></div>
         <div className="flex justify-between"><span className="text-mute">저장한 코디</span><span>{outfitCount}개</span></div>
+        <div className="flex justify-between"><span className="text-mute">장소 사진</span><span>{placeCount}개</span></div>
         <div className="flex justify-between"><span className="text-mute">마지막 백업</span><span>{lastBackup ? fmt(lastBackup) : '없음'}</span></div>
       </div>
-      <button onClick={onExport} disabled={busy || (itemCount === 0 && outfitCount === 0)} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-ink text-[15px] text-white disabled:opacity-35">
+      <button onClick={onExport} disabled={busy || (itemCount === 0 && outfitCount === 0 && placeCount === 0)} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-ink text-[15px] text-white disabled:opacity-35">
         <Icon name="download" className="h-4 w-4" />{busy ? '처리 중…' : '파일로 내보내기'}
       </button>
       <label className={'mt-2 flex h-12 w-full cursor-pointer items-center justify-center rounded-full border border-ink text-[15px] text-ink ' + (busy ? 'pointer-events-none opacity-35' : '')}>
@@ -669,12 +680,75 @@ function Viewer({ item, onClose, onUse }) {
   );
 }
 
+/* ---------- 장소 사진 (배경) ---------- */
+function PlaceAddSheet({ blob, count, onClose, onSave }) {
+  const [name, setName] = useState('');
+  const [saving, setSaving] = useState(false);
+  const url = useTempURL(blob);
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    await onSave({ name: name.trim(), blob });
+    onClose();
+  };
+  return (
+    <Sheet title="장소 사진 추가" onClose={onClose}>
+      <div className="mx-auto w-full max-w-[220px] overflow-hidden rounded-xl border border-line bg-sand" style={{ aspectRatio: '3 / 4' }}>
+        {url && <img src={url} alt="장소 사진" className="h-full w-full object-cover" />}
+      </div>
+      <label className="mt-4 block text-[12px] text-mute">장소명</label>
+      <input
+        value={name} onChange={(e) => setName(e.target.value)} maxLength={20} placeholder={'예: 삿포로 오타루 운하 (비우면 장소 ' + (count + 1) + ')'}
+        className="mt-1 h-11 w-full min-w-0 rounded-xl border border-line bg-white px-3 text-[15px] outline-none focus:border-accent"
+      />
+      <button onClick={save} disabled={saving} className="mt-5 h-12 w-full rounded-full bg-ink text-[15px] text-white disabled:opacity-35">
+        {saving ? '저장 중…' : '배경으로 추가'}
+      </button>
+    </Sheet>
+  );
+}
+function PlaceManager({ places, onRename, onDelete, onClose }) {
+  const [drafts, setDrafts] = useState({});
+  const [askDel, setAskDel] = useState(null);
+  return (
+    <Sheet title={'장소 사진 관리 (' + places.length + '/' + MAX_PLACES + ')'} onClose={onClose}>
+      {places.length === 0 && <p className="py-6 text-center text-[13px] text-mute">등록한 장소 사진이 없어요.</p>}
+      <div className="flex flex-col gap-3">
+        {places.map((p) => (
+          <div key={p.id} className="flex items-center gap-3">
+            <img src={urlOf(p.blob)} alt="" className="h-16 w-12 flex-none rounded-lg border border-line object-cover" />
+            <input
+              value={drafts[p.id] !== undefined ? drafts[p.id] : p.name} maxLength={20}
+              onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
+              onBlur={() => {
+                if (drafts[p.id] !== undefined) {
+                  const v = drafts[p.id].trim();
+                  if (v && v !== p.name) onRename(p.id, v);
+                  setDrafts((d) => { const n = { ...d }; delete n[p.id]; return n; });
+                }
+              }}
+              className="h-10 min-w-0 flex-1 rounded-xl border border-line bg-white px-3 text-[14px] outline-none focus:border-accent"
+            />
+            <button onClick={() => setAskDel(p)} className="flex h-9 w-9 flex-none items-center justify-center text-mute" aria-label="삭제"><Icon name="trash" className="h-4 w-4" /></button>
+          </div>
+        ))}
+      </div>
+      {askDel && (
+        <Confirm text={'"' + askDel.name + '" 사진을 삭제할까요? 이미 저장한 코디에는 영향이 없어요.'} onCancel={() => setAskDel(null)}
+          onOk={() => { onDelete(askDel.id); setAskDel(null); }} />
+      )}
+    </Sheet>
+  );
+}
+
 /* ---------- 탭 1: 코디 보드 ---------- */
-function BoardTab({ items, board, setBoard, sel, setSel, addLayer, onSave, onExport, busy, goCloset }) {
+function BoardTab({ items, board, setBoard, sel, setSel, addLayer, onSave, onExport, busy, goCloset, places, onAddPlace, onRenamePlace, onDeletePlace, say }) {
   const canvasRef = useRef(null);
   const drag = useRef(null);
   const [cat, setCat] = useState('전체');
   const [askClear, setAskClear] = useState(false);
+  const [pendingPlace, setPendingPlace] = useState(null);
+  const [managing, setManaging] = useState(false);
 
   const setLayer = (id, patch) => setBoard((b) => ({ ...b, layers: b.layers.map((l) => (l.uid === id ? { ...l, ...patch } : l)) }));
   const selLayer = board.layers.find((l) => l.uid === sel) || null;
@@ -688,16 +762,17 @@ function BoardTab({ items, board, setBoard, sel, setSel, addLayer, onSave, onExp
     setBoard((b) => ({ ...b, layers: b.layers.filter((l) => l.uid !== sel) }));
     setSel(null);
   };
-  const onBgPhoto = async (e) => {
+  const onPickPlace = async (e) => {
     const f = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!f) return;
     try {
       const c = await fileToCanvas(f, 1600);
       const blob = await canvasToBlob(c, 'image/jpeg', 0.85);
-      setBoard((b) => ({ ...b, photo: blob, bgType: 'photo' }));
-    } catch (err) { /* ignore */ }
+      setPendingPlace(blob);
+    } catch (err) { say('사진을 열 수 없어요'); }
   };
+  const full = places.length >= MAX_PLACES;
 
   const bgStyle = board.bgType === 'photo' && board.photo
     ? { backgroundImage: 'url("' + urlOf(board.photo) + '")', backgroundSize: 'cover', backgroundPosition: 'center' }
@@ -708,7 +783,10 @@ function BoardTab({ items, board, setBoard, sel, setSel, addLayer, onSave, onExp
   return (
     <div className="pb-4">
       {/* 배경 선택 */}
-      <div className="mb-2 text-[12px] text-mute">배경</div>
+      <div className="mb-2 flex items-center justify-between text-[12px] text-mute">
+        <span>배경</span>
+        <button onClick={() => setManaging(true)} className="text-accent underline">장소 사진 관리 {places.length}/{MAX_PLACES}</button>
+      </div>
       <div className="no-scrollbar flex min-w-0 items-center gap-2.5 overflow-x-auto py-1">
         {BGS.map((b) => {
           const active = board.bgType === 'color' && board.bgColor === b.color;
@@ -719,17 +797,27 @@ function BoardTab({ items, board, setBoard, sel, setSel, addLayer, onSave, onExp
             </button>
           );
         })}
-        {board.photo && (
-          <button onClick={() => setBoard((s) => ({ ...s, bgType: 'photo' }))} className="flex flex-none flex-col items-center gap-1" aria-label="내 배경 사진">
-            <span className={'block h-9 w-9 rounded-full border-2 bg-cover bg-center ' + (board.bgType === 'photo' ? 'border-accent' : 'border-line')} style={{ backgroundImage: 'url("' + urlOf(board.photo) + '")' }} />
-            <span className={'text-[10px] ' + (board.bgType === 'photo' ? 'text-ink' : 'text-mute')}>내 사진</span>
+        {places.map((p) => {
+          const active = board.bgType === 'photo' && board.placeId === p.id;
+          return (
+            <button key={p.id} onClick={() => setBoard((s) => ({ ...s, bgType: 'photo', photo: p.blob, placeId: p.id }))} className="flex w-[52px] flex-none flex-col items-center gap-1" aria-label={p.name}>
+              <span className={'block h-9 w-9 rounded-full border-2 bg-cover bg-center ' + (active ? 'border-accent' : 'border-line')} style={{ backgroundImage: 'url("' + urlOf(p.blob) + '")' }} />
+              <span className={'w-full truncate text-center text-[10px] ' + (active ? 'text-ink' : 'text-mute')}>{p.name}</span>
+            </button>
+          );
+        })}
+        {full ? (
+          <button onClick={() => say('장소 사진은 최대 ' + MAX_PLACES + '개까지 등록할 수 있어요')} className="flex flex-none flex-col items-center gap-1 opacity-50">
+            <span className="flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-mute text-mute"><Icon name="plus" className="h-4 w-4" /></span>
+            <span className="text-[10px] text-mute">가득 참</span>
           </button>
+        ) : (
+          <label className="flex flex-none cursor-pointer flex-col items-center gap-1">
+            <span className="flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-mute text-mute"><Icon name="plus" className="h-4 w-4" /></span>
+            <span className="text-[10px] text-mute">장소 추가</span>
+            <input type="file" accept="image/*" className="hidden" onChange={onPickPlace} />
+          </label>
         )}
-        <label className="flex flex-none cursor-pointer flex-col items-center gap-1">
-          <span className="flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-mute text-mute"><Icon name="plus" className="h-4 w-4" /></span>
-          <span className="text-[10px] text-mute">장소 사진</span>
-          <input type="file" accept="image/*" className="hidden" onChange={onBgPhoto} />
-        </label>
       </div>
 
       {/* 캔버스 */}
@@ -826,6 +914,8 @@ function BoardTab({ items, board, setBoard, sel, setSel, addLayer, onSave, onExp
         <Confirm text="캔버스의 모든 아이템을 비울까요?" okLabel="비우기" onCancel={() => setAskClear(false)}
           onOk={() => { setBoard((b) => ({ ...b, layers: [] })); setSel(null); setAskClear(false); }} />
       )}
+      {pendingPlace && <PlaceAddSheet blob={pendingPlace} count={places.length} onClose={() => setPendingPlace(null)} onSave={onAddPlace} />}
+      {managing && <PlaceManager places={places} onRename={onRenamePlace} onDelete={onDeletePlace} onClose={() => setManaging(false)} />}
     </div>
   );
 }
@@ -935,6 +1025,7 @@ function App() {
   const [tab, setTab] = useState('board');
   const [items, setItems] = useState([]);
   const [outfits, setOutfits] = useState([]);
+  const [places, setPlaces] = useState([]);
   const [board, setBoard] = useState(EMPTY_BOARD);
   const [sel, setSel] = useState(null);
   const [ready, setReady] = useState(false);
@@ -966,7 +1057,18 @@ function App() {
         setItems(its.sort((a, b) => b.createdAt - a.createdAt));
         setOutfits(ots.sort((a, b) => b.createdAt - a.createdAt));
         const saved = kvs.find((k) => k.key === 'board');
-        if (saved && saved.value) setBoard({ ...EMPTY_BOARD, ...saved.value });
+        const pl = kvs.find((k) => k.key === 'places');
+        let plist = pl && Array.isArray(pl.value) ? pl.value : [];
+        let bd = saved && saved.value ? { ...EMPTY_BOARD, ...saved.value } : null;
+        // 예전에 올린 배경 사진 1장이 있으면 장소 사진으로 옮긴다
+        if (!pl && bd && bd.photo) {
+          const p = { id: uid(), name: '내 사진', blob: bd.photo, createdAt: Date.now() };
+          plist = [p];
+          bd = { ...bd, placeId: p.id };
+          dbPut('kv', { key: 'places', value: plist });
+        }
+        setPlaces(plist);
+        if (bd) setBoard(bd);
         const lb = kvs.find((k) => k.key === 'lastBackup');
         if (lb && lb.value) setLastBackup(lb.value);
       } catch (e) { setStorageOk(false); }
@@ -986,6 +1088,23 @@ function App() {
   }, [board, ready]);
 
   useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0; }, [tab]);
+
+  const persistPlaces = async (next) => {
+    setPlaces(next);
+    await dbPut('kv', { key: 'places', value: next });
+  };
+  const addPlace = async ({ name, blob }) => {
+    if (places.length >= MAX_PLACES) { say('장소 사진은 최대 ' + MAX_PLACES + '개까지 등록할 수 있어요'); return; }
+    const p = { id: uid(), name: name || '장소 ' + (places.length + 1), blob, createdAt: Date.now() };
+    await persistPlaces([...places, p]);
+    setBoard((b) => ({ ...b, bgType: 'photo', photo: blob, placeId: p.id }));
+    say('장소 사진을 추가했어요');
+  };
+  const renamePlace = (id, name) => persistPlaces(places.map((p) => (p.id === id ? { ...p, name } : p)));
+  const deletePlace = async (id) => {
+    await persistPlaces(places.filter((p) => p.id !== id));
+    setBoard((b) => (b.placeId === id ? { ...b, placeId: null } : b));
+  };
 
   const addLayer = (blob, w) => {
     const id = uid();
@@ -1046,7 +1165,7 @@ function App() {
     setBusy(false);
   };
   const loadOutfit = (o) => {
-    setBoard({ bgType: o.bgType, bgColor: o.bgColor, photo: o.photo || null, layers: o.layers.map((l) => ({ ...l, uid: uid() })) });
+    setBoard({ bgType: o.bgType, bgColor: o.bgColor, photo: o.photo || null, placeId: null, layers: o.layers.map((l) => ({ ...l, uid: uid() })) });
     setSel(null);
     setTab('board');
     say('보드에 불러왔어요');
@@ -1076,7 +1195,7 @@ function App() {
     if (bkBusy) return;
     setBkBusy(true);
     try {
-      const blob = await buildBackup(items, outfits);
+      const blob = await buildBackup(items, outfits, places);
       const d = new Date();
       const p = (n) => String(n).padStart(2, '0');
       const name = 'closet-backup-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '.json';
@@ -1099,11 +1218,15 @@ function App() {
       const haveO = new Set(outfits.map((o) => o.id));
       const newI = d.items.filter((i) => !haveI.has(i.id));
       const newO = d.outfits.filter((o) => !haveO.has(o.id));
+      const haveP = new Set(places.map((p) => p.id));
+      const freshP = d.places.filter((p) => !haveP.has(p.id));
+      const newP = freshP.slice(0, Math.max(0, MAX_PLACES - places.length));
       for (const it of newI) await dbPut('items', it);
       for (const o of newO) await dbPut('outfits', o);
+      if (newP.length) await persistPlaces([...places, ...newP]);
       setItems((s) => [...newI, ...s].sort((a, b) => b.createdAt - a.createdAt));
       setOutfits((s) => [...newO, ...s].sort((a, b) => b.createdAt - a.createdAt));
-      say('옷 ' + newI.length + '개, 코디 ' + newO.length + '개를 불러왔어요');
+      say('옷 ' + newI.length + '개, 코디 ' + newO.length + '개, 장소 ' + newP.length + '개를 불러왔어요' + (freshP.length > newP.length ? ' (장소 사진은 최대 ' + MAX_PLACES + '개까지만)' : ''));
     } catch (e) { say('백업 파일을 읽지 못했어요'); }
     setBkBusy(false);
   };
@@ -1142,7 +1265,8 @@ function App() {
           <div className="py-16 text-center text-[13px] text-mute">불러오는 중…</div>
         ) : tab === 'board' ? (
           <BoardTab items={items} board={board} setBoard={setBoard} sel={sel} setSel={setSel} addLayer={addLayer}
-            onSave={saveOutfit} onExport={exportPng} busy={busy} goCloset={() => setTab('closet')} />
+            onSave={saveOutfit} onExport={exportPng} busy={busy} goCloset={() => setTab('closet')}
+            places={places} onAddPlace={addPlace} onRenamePlace={renamePlace} onDeletePlace={deletePlace} say={say} />
         ) : tab === 'closet' ? (
           <ClosetTab items={items} lastBackup={lastBackup} onBackup={() => setBackupOpen(true)} onAdd={() => setAdding(true)} onEdit={setEditing} onToggle={toggleStatus} onDelete={deleteItem} onOpen={setViewing} />
         ) : (
@@ -1165,7 +1289,7 @@ function App() {
         </div>
       )}
       {backupOpen && (
-        <BackupSheet itemCount={items.length} outfitCount={outfits.length} lastBackup={lastBackup} persisted={persisted} busy={bkBusy}
+        <BackupSheet itemCount={items.length} outfitCount={outfits.length} placeCount={places.length} lastBackup={lastBackup} persisted={persisted} busy={bkBusy}
           onExport={exportBackup} onImport={importBackup} onClose={() => setBackupOpen(false)} />
       )}
       {adding && <AddSheet onClose={() => setAdding(false)} onSave={saveItem} />}
