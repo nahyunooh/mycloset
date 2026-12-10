@@ -133,7 +133,7 @@ export function removeBackground(src, tol, holes) {
   const out = document.createElement('canvas');
   out.width = cw; out.height = ch;
   out.getContext('2d').drawImage(c, minx, miny, cw, ch, 0, 0, cw, ch);
-  return { ok: true, canvas: out };
+  return { ok: true, canvas: out, crop: { x: minx, y: miny } };
 }
 
 /* 보드를 Canvas로 합성 */

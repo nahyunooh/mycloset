@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { Chip, Icon, Sheet } from './ui.jsx';
 import { CATS } from '../constants';
-import { canvasToBlob, fileToCanvas, removeBackground, urlOf, useTempURL } from '../lib/image';
+import { canvasToBlob, fileToCanvas, loadImage, removeBackground, urlOf, useTempURL } from '../lib/image';
+import { cloneCanvas } from '../lib/brush';
+import { BrushEditor } from './BrushEditor.jsx';
 
 /* ---------- 내 옷장: 아이템 추가 ---------- */
 export function AddSheet({ item, onClose, onSave }) {
@@ -22,6 +24,10 @@ export function AddSheet({ item, onClose, onSave }) {
   const [shots, setShots] = useState(item ? item.shots : []);
   const [saving, setSaving] = useState(false);
   const previewURL = useTempURL(mainBlob);
+  const cropRef = useRef({ x: 0, y: 0 });
+  const origBlobRef = useRef(null); // 브러시 수정 전 결과 (수정 취소용)
+  const [edited, setEdited] = useState(false);
+  const [editor, setEditor] = useState(null); // { work, base }
 
   useEffect(() => {
     const src = srcRef.current;
@@ -36,13 +42,16 @@ export function AddSheet({ item, onClose, onSave }) {
           const r = removeBackground(src, tol, holes);
           if (!r.ok) {
             setNote('배경을 구분하기 어려워 원본을 쓰고 있어요. 민감도를 바꿔 보세요.');
+            cropRef.current = { x: 0, y: 0 };
             blob = await canvasToBlob(src, keepType, 0.9);
           } else {
             setNote('');
+            cropRef.current = r.crop || { x: 0, y: 0 };
             blob = await canvasToBlob(r.canvas, 'image/png');
           }
         } else {
           setNote('');
+          cropRef.current = { x: 0, y: 0 };
           blob = await canvasToBlob(src, keepType, 0.9);
         }
         if (!cancel) setMainBlob(blob);
@@ -59,9 +68,43 @@ export function AddSheet({ item, onClose, onSave }) {
     try {
       alphaRef.current = /png|webp|gif/.test(f.type);
       srcRef.current = await fileToCanvas(f, 1000);
+      setEdited(false);
+      origBlobRef.current = null;
       setPicked(true);
       setVer((v) => v + 1);
     } catch (err) { setNote('사진을 열 수 없어요.'); }
+  };
+  /* 브러시 편집기 열기: 현재 결과(work)와 되살리기용 원본(base)을 같은 크기로 준비 */
+  const openEditor = async () => {
+    if (!mainBlob) return;
+    const url = URL.createObjectURL(mainBlob);
+    try {
+      const img = await loadImage(url);
+      const work = document.createElement('canvas');
+      work.width = img.naturalWidth; work.height = img.naturalHeight;
+      work.getContext('2d').drawImage(img, 0, 0);
+      let base;
+      if (srcRef.current) {
+        base = document.createElement('canvas');
+        base.width = work.width; base.height = work.height;
+        base.getContext('2d').drawImage(srcRef.current, -cropRef.current.x, -cropRef.current.y);
+      } else {
+        base = cloneCanvas(work);
+      }
+      setEditor({ work, base });
+    } catch (err) { setNote('편집기를 열 수 없어요.'); }
+    finally { URL.revokeObjectURL(url); }
+  };
+  const onEditorDone = (blob) => {
+    if (!edited) origBlobRef.current = mainBlob;
+    setMainBlob(blob);
+    setEdited(true);
+    setEditor(null);
+  };
+  const undoEdit = () => {
+    if (origBlobRef.current) setMainBlob(origBlobRef.current);
+    origBlobRef.current = null;
+    setEdited(false);
   };
   const onShots = async (e) => {
     const files = Array.from(e.target.files || []);
@@ -78,7 +121,7 @@ export function AddSheet({ item, onClose, onSave }) {
   const save = async () => {
     if (!mainBlob || saving) return;
     setSaving(true);
-    await onSave({ name: name.trim(), category: cat, status, photo: mainBlob, cutout: picked && srcRef.current ? cutout : (item ? item.cutout : cutout), shots });
+    await onSave({ name: name.trim(), category: cat, status, photo: mainBlob, cutout: edited ? true : (picked && srcRef.current ? cutout : (item ? item.cutout : cutout)), shots });
     onClose();
   };
 
@@ -116,6 +159,18 @@ export function AddSheet({ item, onClose, onSave }) {
         </label>
       )}
 
+      {previewURL && (
+        <div className="mt-3 flex items-center gap-2">
+          <button
+            onClick={openEditor} disabled={proc}
+            className="h-10 flex-1 rounded-full border border-ink text-[13px] text-ink disabled:opacity-35"
+          >브러시로 다듬기</button>
+          {edited && (
+            <button onClick={undoEdit} className="h-10 flex-none rounded-full border border-line bg-white px-3 text-[12px] text-mute">브러시 수정 취소</button>
+          )}
+        </div>
+      )}
+
       {editing && !srcRef.current && (
         <p className="mt-3 text-[11.5px] leading-relaxed text-mute">대표 사진을 바꾸면 배경 제거(누끼) 옵션을 다시 고를 수 있어요. 이미 처리한 사진은 원본이 없어 되돌릴 수 없어요.</p>
       )}
@@ -127,8 +182,8 @@ export function AddSheet({ item, onClose, onSave }) {
             <div className="text-[11px] text-mute">{cutout ? '투명 PNG로 저장' : '원본 그대로 사용'}</div>
           </div>
           <button
-            onClick={() => setCutout((v) => !v)} role="switch" aria-checked={cutout}
-            className={'relative h-7 w-12 rounded-full transition-colors ' + (cutout ? 'bg-ink' : 'bg-line')}
+            onClick={() => setCutout((v) => !v)} role="switch" aria-checked={cutout} disabled={edited}
+            className={'relative h-7 w-12 rounded-full transition-colors disabled:opacity-40 ' + (cutout ? 'bg-ink' : 'bg-line')}
           >
             <span className={'absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ' + (cutout ? 'left-[22px]' : 'left-0.5')} />
           </button>
@@ -136,9 +191,9 @@ export function AddSheet({ item, onClose, onSave }) {
         {cutout && (
           <div className="mt-3">
             <div className="flex justify-between text-[11px] text-mute"><span>민감도</span><span>{tol}</span></div>
-            <input type="range" min="10" max="90" value={tol} onChange={(e) => setTol(+e.target.value)} />
+            <input type="range" min="10" max="90" value={tol} disabled={edited} onChange={(e) => setTol(+e.target.value)} />
             <label className="mt-2 flex cursor-pointer items-start gap-2 text-[12px] text-ink">
-              <input type="checkbox" checked={holes} onChange={(e) => setHoles(e.target.checked)} className="mt-0.5 h-4 w-4 flex-none" style={{ accentColor: '#8A6F52' }} />
+              <input type="checkbox" checked={holes} disabled={edited} onChange={(e) => setHoles(e.target.checked)} className="mt-0.5 h-4 w-4 flex-none" style={{ accentColor: '#8A6F52' }} />
               <span>안쪽 빈 공간도 지우기 <span className="text-mute">(다리 사이, 손잡이 안 등). 흰 옷이 같이 지워지면 끄세요.</span></span>
             </label>
             <p className="mt-1 text-[11px] leading-relaxed text-mute">
@@ -146,6 +201,7 @@ export function AddSheet({ item, onClose, onSave }) {
             </p>
           </div>
         )}
+        {edited && <div className="mt-2 text-[11px] text-accent">브러시로 고친 상태예요. 자동 옵션을 다시 쓰려면 "브러시 수정 취소"를 누르세요.</div>}
         {proc && <div className="mt-2 text-[11px] text-accent">처리 중…</div>}
         {note && <div className="mt-2 text-[11px] text-accent">{note}</div>}
       </div>
@@ -176,6 +232,10 @@ export function AddSheet({ item, onClose, onSave }) {
         onClick={save} disabled={!mainBlob || saving || proc}
         className="mt-5 h-12 w-full rounded-full bg-ink text-[15px] text-white disabled:opacity-35"
       >{saving ? '저장 중…' : mainBlob ? (editing ? '변경 사항 저장' : '옷장에 추가') : '대표 사진을 먼저 선택해 주세요'}</button>
+      {editor && (
+        <BrushEditor work={editor.work} base={editor.base} limitedRestore={!srcRef.current}
+          onCancel={() => setEditor(null)} onDone={onEditorDone} />
+      )}
     </Sheet>
   );
 }
