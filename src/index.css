@@ -10,6 +10,10 @@ body { position: fixed; inset: 0; }
 svg { width: 1.25rem; height: 1.25rem; flex: none; }
 body { font-family: 'Noto Sans KR', -apple-system, 'Apple SD Gothic Neo', system-ui, sans-serif; color: #3A3631; -webkit-tap-highlight-color: transparent; }
 button { font-family: inherit; cursor: pointer; }
+/* 앱처럼: 길게 눌러도 글자가 선택되거나 복사 메뉴가 뜨지 않게 (입력창은 그대로 선택 가능) */
+body { -webkit-user-select: none; user-select: none; }
+button, nav { -webkit-touch-callout: none; }
+input, textarea { -webkit-user-select: text; user-select: text; }
 .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .checker { background-color: #fff; background-image: conic-gradient(#EFEBE4 25%, #fff 0 50%, #EFEBE4 0 75%, #fff 0); background-size: 16px 16px; }
