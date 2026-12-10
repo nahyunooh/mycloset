@@ -14,6 +14,9 @@ button { font-family: inherit; cursor: pointer; }
 body { -webkit-user-select: none; user-select: none; }
 button, nav { -webkit-touch-callout: none; }
 input, textarea { -webkit-user-select: text; user-select: text; }
+/* iPhone: 글자 16px 미만 입력창을 누르면 화면이 자동 확대되고 그대로 남는 문제 방지 */
+input, textarea, select { font-size: 16px !important; }
+html, body { touch-action: manipulation; }
 .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .checker { background-color: #fff; background-image: conic-gradient(#EFEBE4 25%, #fff 0 50%, #EFEBE4 0 75%, #fff 0); background-size: 16px 16px; }

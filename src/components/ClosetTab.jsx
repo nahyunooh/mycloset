@@ -36,17 +36,17 @@ export function ClosetTab({ items, lastBackup, onBackup, onAdd, onEdit, onToggle
       ) : (
         <div className="mt-3 grid grid-cols-2 gap-3">
           {shown.map((it) => (
-            <div key={it.id} className="min-w-0 overflow-hidden rounded-xl border border-line bg-white">
-              <div className="checker relative aspect-[3/4] w-full">
+            <div key={it.id} className="min-w-0 rounded-[14px] border border-[#E5E2DC] bg-white p-[10px]">
+              <div className="relative aspect-square w-full overflow-hidden rounded-[10px] bg-[#F5F4F0]">
                 <button onClick={() => onOpen(it)} className="block h-full w-full" aria-label={it.name + ' 크게 보기'}>
                   <img src={urlOf(it.photo)} alt={it.name} draggable={false} className="h-full w-full object-contain" />
                 </button>
                 <button
                   onClick={() => onToggle(it)}
-                  className={'absolute left-2 top-2 rounded-full px-2.5 py-1 text-[11px] ' + (it.status === '보유중' ? 'bg-ink text-white' : 'border border-dashed border-accent bg-white text-accent')}
+                  className={'absolute left-2 top-2 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-normal ' + (it.status === '보유중' ? 'bg-[#E3F0FA] text-[#1F5B88]' : 'bg-[#FDF2DE] text-[#8C5B12]')}
                 >{it.status}</button>
               </div>
-              <div className="p-2.5">
+              <div className="mt-2.5">
                 <div className="truncate text-[13px]">{it.name}</div>
                 <div className="text-[11px] text-mute">{it.category}</div>
                 <div className="mt-2 flex items-center gap-2">
