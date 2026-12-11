@@ -23,3 +23,11 @@ html, body { touch-action: manipulation; }
 .layer { position: absolute; max-width: none; height: auto; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-user-drag: none; touch-action: none; cursor: grab; }
 input[type=range] { accent-color: #8A6F52; width: 100%; }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* 시작 화면 (index.html 의 첫 화면과 같은 모양) */
+.splash { position: fixed; inset: 0; z-index: 100; background: #FAF8F5; color: #3A3631; opacity: 1; transition: opacity .3s ease; }
+.splash.splash-out { opacity: 0; pointer-events: none; }
+.splash .splash-hanger { position: absolute; left: 50%; top: 31.5%; width: min(36vw, 200px); height: auto; transform: translate(-50%, -50%); }
+.splash .splash-title, .splash .splash-sub { position: absolute; left: 0; right: 0; text-align: center; transform: translateY(-50%); white-space: nowrap; }
+.splash .splash-title { top: 43%; font-size: min(7vw, 36px); letter-spacing: .35em; padding-left: .35em; }
+.splash .splash-sub { top: 88%; font-size: min(4.6vw, 22px); letter-spacing: .32em; padding-left: .32em; }
