@@ -31,6 +31,7 @@ export default defineConfig({
         // 예전 단일 파일 버전의 캐시(closet-v1)를 새 서비스워커가 정리합니다.
         importScripts: ['cleanup-old-cache.js'],
         globPatterns: ['**/*.{js,css,html,png,webmanifest}'],
+        globIgnores: ['splash/**'],
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
         runtimeCaching: [
