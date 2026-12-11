@@ -8,6 +8,7 @@ import { SaveOutfitSheet } from './components/SaveOutfitSheet.jsx';
 import { SavedTab } from './components/SavedTab.jsx';
 import { Viewer } from './components/Viewer.jsx';
 import { Icon } from './components/ui.jsx';
+import { SplashGate } from './components/Splash.jsx';
 import { DEFAULT_W, EMPTY_BOARD, MAX_PLACES } from './constants';
 import { buildBackup, parseBackup } from './lib/backup';
 import { dbAll, dbDel, dbOK, dbPut } from './lib/db';
@@ -160,9 +161,15 @@ export default function App() {
         layers: board.layers.map(({ blob, x, y, w }) => ({ blob, x, y, w })), thumb, createdAt: prev ? prev.createdAt : Date.now(),
       };
       setOutfits((s) => (prev ? s.map((x) => (x.id === o.id ? o : x)) : [o, ...s]));
-      await dbPut('outfits', o);
-      setBoard((b) => ({ ...b, outfitId: o.id }));
-      say(prev ? '코디를 덮어썼어요' : '저장한 코디에 담았어요');
+      const ok = await dbPut('outfits', o);
+      if (!ok && dbOK) {
+        // 기기에 실제로 저장되지 않았다: 목록을 원래대로 되돌리고 알린다
+        setOutfits((s) => (prev ? s.map((x) => (x.id === o.id ? prev : x)) : s.filter((x) => x.id !== o.id)));
+        say('저장하지 못했어요. 앱을 닫았다가 다시 열고 한 번 더 눌러 주세요');
+      } else {
+        setBoard((b) => ({ ...b, outfitId: o.id }));
+        say(prev ? '코디를 덮어썼어요' : '저장한 코디에 담았어요');
+      }
     } catch (e) { say('저장하지 못했어요'); }
     setBusy(false);
   };
@@ -266,6 +273,7 @@ export default function App() {
 
   return (
     <div className="relative mx-auto flex h-full w-full max-w-[480px] flex-col overflow-hidden border-x border-line bg-paper text-ink" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      <SplashGate ready={ready} />
       <header className="flex flex-none items-end justify-between px-5 pb-2 pt-4">
         <div className="min-w-0">
           <div className="text-[10px] tracking-[0.28em] text-mute">MY LOOKBOOK</div>
@@ -281,9 +289,7 @@ export default function App() {
         </div>
       )}
       <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-6" style={{ overscrollBehaviorY: 'contain' }}>
-        {!ready ? (
-          <div className="py-16 text-center text-[13px] text-mute">불러오는 중…</div>
-        ) : tab === 'board' ? (
+        {!ready ? null : tab === 'board' ? (
           <BoardTab items={items} board={board} setBoard={setBoard} sel={sel} setSel={setSel} addLayer={addLayer}
             onSave={openSave} onExport={exportPng} busy={busy} goCloset={() => setTab('closet')}
             places={places} onAddPlace={addPlace} onRenamePlace={renamePlace} onDeletePlace={deletePlace} say={say} />
